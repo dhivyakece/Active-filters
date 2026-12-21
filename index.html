@@ -16,9 +16,11 @@ canvas{width:100%;height:auto;border:1px solid #ccc;border-radius:8px}
 </head>
 <body>
 <h1>Active Filter Explorer</h1>
+<p style="margin-top:0;line-height:1.5"><b>Dr. K. Dhivya</b>, Assistant Professor<br>Department of ECE, SRM Institute of Science and Technology, Kattankulathur</p>
 <p>24EC402 Linear Integrated Circuits. Choose a filter, R and C.</p>
 <div class="row">
 <label>Filter type<select id="type"><option value="lp">Low pass</option><option value="hp">High pass</option><option value="bp">Band pass</option><option value="bs">Band stop</option></select></label>
+<label>Filter order<select id="n"><option value="1">1st order</option><option value="2">2nd order</option><option value="3">3rd order</option></select></label>
 <label><span id="l1">R</span><select id="r1"></select></label>
 <label><span id="m1">C</span><select id="c1"></select></label>
 <label class="two">R2<select id="r2"></select></label>
@@ -27,9 +29,9 @@ canvas{width:100%;height:auto;border:1px solid #ccc;border-radius:8px}
 <label>Actual C error<select id="ec"></select></label>
 </div>
 <canvas id="g" width="860" height="420"></canvas>
-<p><b style="color:#c0504d">Red: ideal</b> &nbsp; <b style="color:#00788c">Blue-green: practical</b></p>
+<p><b style="color:#c0504d">Red: ideal</b> &nbsp; <b style="color:#00788c">Blue-green: practical (selected order)</b><br>Dashed: <span style="color:#e0a100">1st</span>, <span style="color:#7b4fa0">2nd</span>, <span style="color:#555">3rd</span> order (those not selected)</p>
 <div id="out"></div>
-<p><small>Model: first-order sections, gain 2. Practical curve includes the component errors above and a 1 MHz gain-bandwidth op-amp. Band pass is HPF and LPF in cascade; band stop is LPF and HPF added.</small></p>
+<p><small>Model: Butterworth response of the selected order, passband gain 2 for easy comparison. Practical curve includes the component errors above and a 1 MHz gain-bandwidth op-amp. Band pass is HPF and LPF in cascade; band stop is LPF and HPF added.</small></p>
 <script>
 const $=id=>document.getElementById(id);
 function fill(id,list,def,fmt){list.forEach(v=>$(id).add(new Option(fmt(v),v,false,v===def)))}
@@ -43,16 +45,22 @@ const fc=(r,c)=>1/(2*Math.PI*r*c);
 const hz=f=>f>=1000?(f/1000).toFixed(2)+" kHz":f.toFixed(1)+" Hz";
 const div=(a,b,c,d)=>[(a*c+b*d)/(c*c+d*d),(b*c-a*d)/(c*c+d*d)];
 const mul=(x,y)=>[x[0]*y[0]-x[1]*y[1],x[0]*y[1]+x[1]*y[0]];
-const lp=(f,f0)=>div(1,0,1,f/f0);
-const hp=(f,f0)=>div(0,f/f0,1,f/f0);
+// Butterworth sections of order n; u is the normalised frequency
+function proto(u,n){
+  if(n===1)return div(1,0,1,u);
+  if(n===2)return div(1,0,1-u*u,Math.SQRT2*u);
+  return mul(div(1,0,1,u),div(1,0,1-u*u,u));
+}
+const lp=(f,f0,n)=>proto(f/f0,n);
+const hp=(f,f0,n)=>proto(-f0/f,n);
 
-function practical(t,f,a,b){
+function practical(t,f,a,b,n){
   let h;
-  if(t==="lp")h=lp(f,a);
-  else if(t==="hp")h=hp(f,a);
-  else if(t==="bp")h=mul(hp(f,a),lp(f,b));
-  else{const x=lp(f,a),y=hp(f,b);h=[x[0]+y[0],x[1]+y[1]]}
-  h=mul(h,lp(f,500000));
+  if(t==="lp")h=lp(f,a,n);
+  else if(t==="hp")h=hp(f,a,n);
+  else if(t==="bp")h=mul(hp(f,a,n),lp(f,b,n));
+  else{const x=lp(f,a,n),y=hp(f,b,n);h=[x[0]+y[0],x[1]+y[1]]}
+  h=mul(h,lp(f,500000,1));
   return 20*Math.log10(2*Math.hypot(h[0],h[1]));
 }
 function ideal(t,f,a,b){
@@ -76,10 +84,12 @@ function draw(){
   for(let d=10;d>=-60;d-=10){line(60,Y(d),840,Y(d));x.fillText(d,30,Y(d)+4)}
   x.fillText("Frequency (Hz)",410,414);x.fillText("Gain (dB)",4,14);
 
-  const F=[],P=[];
-  for(let i=0;i<=3500;i++){const f=10**(i/500);F.push(f);P.push(practical(t,f,a/(er*ec),b/(er*ec)))}
+  const F=[],P=[],n=+$("n").value;
+  for(let i=0;i<=3500;i++){const f=10**(i/500);F.push(f);P.push(practical(t,f,a/(er*ec),b/(er*ec),n))}
   const plot=(fn,col)=>{x.strokeStyle=col;x.lineWidth=2.5;x.beginPath();F.forEach((f,i)=>{const y=Y(Math.max(-60,fn(f,i)));i?x.lineTo(X(f),y):x.moveTo(X(f),y)});x.stroke()};
-  plot(f=>ideal(t,f,a,b),"#c0504d");plot((f,i)=>P[i],"#00788c");
+  plot(f=>ideal(t,f,a,b),"#c0504d");
+  const faint={1:"#e0a100",2:"#7b4fa0",3:"#555"};
+  [1,2,3].filter(k=>k!==n).forEach(k=>{x.setLineDash([6,4]);plot(f=>practical(t,f,a/(er*ec),b/(er*ec),k),faint[k]);x.setLineDash([])});plot((f,i)=>P[i],"#00788c");
 
   const ref=Math.max(...P)-3.01;
   const cross=(up,from)=>{for(let i=1;i<P.length;i++)if(F[i]>from&&(up?P[i-1]<ref&&P[i]>=ref:P[i-1]>=ref&&P[i]<ref))return F[i];return null};
@@ -89,7 +99,7 @@ function draw(){
   else if(t==="hp")pr=[cross(true,0)];
   else{const first=cross(t==="bp",0);pr=[first,first?cross(t!=="bp",first):null]}
   const id=two?[a,b]:[a],names=two?["Lower cut-off","Upper cut-off"]:["Cut-off"];
-  $("out").innerHTML=names.map((n,i)=>`<b>${n}</b>: ideal ${hz(id[i])} | practical ${show(pr[i])}`).join("<br>")+"<br>Ideal formula: f = 1 / (2πRC)";
+  $("out").innerHTML=names.map((n,i)=>`<b>${n}</b>: ideal ${hz(id[i])} | practical ${show(pr[i])}`).join("<br>")+"<br>Ideal formula: f = 1 / (2πRC)<br><b>Roll-off:</b> about "+20*n+" dB per decade for order "+n;
 }
 document.querySelectorAll("select").forEach(s=>s.onchange=draw);
 draw();
