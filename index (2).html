@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Active Filter Explorer</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:860px;margin:auto;padding:16px;background:#fff;color:#102a43}
+h1{color:#00788c;margin-bottom:4px}
+.row{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
+label{display:flex;flex-direction:column;font-weight:600;font-size:14px}
+select{font-size:16px;padding:6px;margin-top:4px}
+canvas{width:100%;height:auto;border:1px solid #ccc;border-radius:8px}
+#out{background:#eef7f8;padding:12px;border-radius:8px;line-height:1.7}
+</style>
+</head>
+<body>
+<h1>Active Filter Explorer</h1>
+<p style="margin-top:0;line-height:1.5"><b>Dr. K. Dhivya</b>, Assistant Professor<br>Department of ECE, SRM Institute of Science and Technology, Kattankulathur</p>
+<p>24EC402 Linear Integrated Circuits. Choose a filter, R and C.</p>
+<div class="row">
+<label>Filter type<select id="type"><option value="lp">Low pass</option><option value="hp">High pass</option><option value="bp">Band pass</option><option value="bs">Band stop</option></select></label>
+<label>Filter order<select id="n"><option value="1">1st order</option><option value="2">2nd order</option><option value="3">3rd order</option></select></label>
+<label><span id="l1">R</span><select id="r1"></select></label>
+<label><span id="m1">C</span><select id="c1"></select></label>
+<label class="two">R2<select id="r2"></select></label>
+<label class="two">C2<select id="c2"></select></label>
+<label>Actual R error<select id="er"></select></label>
+<label>Actual C error<select id="ec"></select></label>
+</div>
+<canvas id="g" width="860" height="420"></canvas>
+<p><b style="color:#c0504d">Red: ideal</b> &nbsp; <b style="color:#00788c">Blue-green: practical (selected order)</b><br>Dashed: <span style="color:#e0a100">1st</span>, <span style="color:#7b4fa0">2nd</span>, <span style="color:#555">3rd</span> order (those not selected)</p>
+<div id="out"></div>
+<p><small>Model: Butterworth response of the selected order, passband gain 2 for easy comparison. Practical curve includes the component errors above and a 1 MHz gain-bandwidth op-amp. Band pass is HPF and LPF in cascade; band stop is LPF and HPF added.</small></p>
+<script>
+const $=id=>document.getElementById(id);
+function fill(id,list,def,fmt){list.forEach(v=>$(id).add(new Option(fmt(v),v,false,v===def)))}
+const R=[1000,1500,2200,3300,4700,6800,10000,15900,22000,33000,47000,68000,100000];
+const Cv=[1e-9,4.7e-9,1e-8,4.7e-8,1e-7,4.7e-7,1e-6];
+const rf=v=>v/1000+" kΩ",cf=v=>v<1e-6?+(v*1e9).toFixed(1)+" nF":v*1e6+" µF";
+fill("r1",R,15900,rf);fill("c1",Cv,1e-7,cf);fill("r2",R,15900,rf);fill("c2",Cv,1e-8,cf);
+fill("er",[-10,-5,-1,0,1,5,10],5,v=>v+" %");fill("ec",[-20,-10,-5,0,5,10,20],10,v=>v+" %");
+
+const fc=(r,c)=>1/(2*Math.PI*r*c);
+const hz=f=>f>=1000?(f/1000).toFixed(2)+" kHz":f.toFixed(1)+" Hz";
+const div=(a,b,c,d)=>[(a*c+b*d)/(c*c+d*d),(b*c-a*d)/(c*c+d*d)];
+const mul=(x,y)=>[x[0]*y[0]-x[1]*y[1],x[0]*y[1]+x[1]*y[0]];
+// Butterworth sections of order n; u is the normalised frequency
+function proto(u,n){
+  if(n===1)return div(1,0,1,u);
+  if(n===2)return div(1,0,1-u*u,Math.SQRT2*u);
+  return mul(div(1,0,1,u),div(1,0,1-u*u,u));
+}
+const lp=(f,f0,n)=>proto(f/f0,n);
+const hp=(f,f0,n)=>proto(-f0/f,n);
+
+function practical(t,f,a,b,n){
+  let h;
+  if(t==="lp")h=lp(f,a,n);
+  else if(t==="hp")h=hp(f,a,n);
+  else if(t==="bp")h=mul(hp(f,a,n),lp(f,b,n));
+  else{const x=lp(f,a,n),y=hp(f,b,n);h=[x[0]+y[0],x[1]+y[1]]}
+  h=mul(h,lp(f,500000,1));
+  return 20*Math.log10(2*Math.hypot(h[0],h[1]));
+}
+function ideal(t,f,a,b){
+  const pass={lp:f<=a,hp:f>=a,bp:f>=a&&f<=b,bs:f<=a||f>=b}[t];
+  return pass?20*Math.log10(2):-60;
+}
+
+function draw(){
+  const t=$("type").value,two=t==="bp"||t==="bs";
+  document.querySelectorAll(".two").forEach(e=>e.style.display=two?"":"none");
+  $("l1").textContent=two?"R1":"R";$("m1").textContent=two?"C1":"C";
+  const er=1+$("er").value/100,ec=1+$("ec").value/100;
+  const a=fc(+$("r1").value,+$("c1").value),b=fc(+$("r2").value,+$("c2").value);
+  const x=$("g").getContext("2d");x.clearRect(0,0,860,420);
+  if(two&&a>=b){$("out").textContent="Lower cut-off (R1, C1 = "+hz(a)+") must be below upper cut-off (R2, C2 = "+hz(b)+"). Change the values.";return}
+
+  const X=f=>60+(Math.log10(f))/7*780,Y=d=>20+(10-d)/70*360;
+  x.font="12px sans-serif";x.fillStyle="#102a43";x.strokeStyle="#ddd";x.lineWidth=1;
+  const line=(p,q,r,s)=>{x.beginPath();x.moveTo(p,q);x.lineTo(r,s);x.stroke()};
+  ["1","10","100","1k","10k","100k","1M","10M"].forEach((s,i)=>{const p=X(10**i);line(p,20,p,380);x.fillText(s,p-8,396)});
+  for(let d=10;d>=-60;d-=10){line(60,Y(d),840,Y(d));x.fillText(d,30,Y(d)+4)}
+  x.fillText("Frequency (Hz)",410,414);x.fillText("Gain (dB)",4,14);
+
+  const F=[],P=[],n=+$("n").value;
+  for(let i=0;i<=3500;i++){const f=10**(i/500);F.push(f);P.push(practical(t,f,a/(er*ec),b/(er*ec),n))}
+  const plot=(fn,col)=>{x.strokeStyle=col;x.lineWidth=2.5;x.beginPath();F.forEach((f,i)=>{const y=Y(Math.max(-60,fn(f,i)));i?x.lineTo(X(f),y):x.moveTo(X(f),y)});x.stroke()};
+  plot(f=>ideal(t,f,a,b),"#c0504d");
+  const faint={1:"#e0a100",2:"#7b4fa0",3:"#555"};
+  [1,2,3].filter(k=>k!==n).forEach(k=>{x.setLineDash([6,4]);plot(f=>practical(t,f,a/(er*ec),b/(er*ec),k),faint[k]);x.setLineDash([])});plot((f,i)=>P[i],"#00788c");
+
+  const ref=Math.max(...P)-3.01;
+  const cross=(up,from)=>{for(let i=1;i<P.length;i++)if(F[i]>from&&(up?P[i-1]<ref&&P[i]>=ref:P[i-1]>=ref&&P[i]<ref))return F[i];return null};
+  const show=f=>f?hz(f):"not reached";
+  let pr;
+  if(t==="lp")pr=[cross(false,0)];
+  else if(t==="hp")pr=[cross(true,0)];
+  else{const first=cross(t==="bp",0);pr=[first,first?cross(t!=="bp",first):null]}
+  const id=two?[a,b]:[a],names=two?["Lower cut-off","Upper cut-off"]:["Cut-off"];
+  $("out").innerHTML=names.map((n,i)=>`<b>${n}</b>: ideal ${hz(id[i])} | practical ${show(pr[i])}`).join("<br>")+"<br>Ideal formula: f = 1 / (2πRC)<br><b>Roll-off:</b> about "+20*n+" dB per decade for order "+n;
+}
+document.querySelectorAll("select").forEach(s=>s.onchange=draw);
+draw();
+</script>
+</body>
+</html>
